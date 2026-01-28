@@ -1,0 +1,260 @@
+name: Mirror Sites to GitHub Pages
+
+on:
+  # Trigger when sites.txt is modified
+  push:
+    paths:
+      - 'sites.txt'
+    branches:
+      - main
+      - master
+  
+  # Manual trigger with optional URL override
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: 'URL to mirror (leave empty to use sites.txt)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+# Only allow one deployment at a time
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  # First check if there's anything to mirror
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      has_sites: ${{ steps.check_sites.outputs.has_sites }}
+    steps:
+      - name: Checkout Repository 🛎️
+        uses: actions/checkout@v4
+
+      - name: Check for Sites 🔍
+        id: check_sites
+        run: |
+          # Check if URL was provided via workflow_dispatch
+          if [ -n "${{ github.event.inputs.target_url }}" ]; then
+            echo "has_sites=true" >> $GITHUB_OUTPUT
+            echo "✅ URL provided via manual trigger"
+            exit 0
+          fi
+          
+          # Check sites.txt for non-comment, non-empty lines
+          if grep -v '^#' sites.txt | grep -v '^$' | grep -q .; then
+            echo "has_sites=true" >> $GITHUB_OUTPUT
+            echo "✅ Found URLs in sites.txt"
+          else
+            echo "has_sites=false" >> $GITHUB_OUTPUT
+            echo "⚠️ No URLs found in sites.txt"
+            echo "Add URLs to sites.txt or use the Setup Wizard"
+          fi
+
+  mirror:
+    needs: check
+    if: needs.check.outputs.has_sites == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    
+    steps:
+      - name: Checkout Repository 🛎️
+        uses: actions/checkout@v4
+
+      - name: Setup Go 🐹
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          cache: true
+
+      - name: Install Dependencies 📦
+        run: |
+          go mod download
+          go mod tidy
+
+      - name: Install Playwright Browsers 🎭
+        run: |
+          go run github.com/playwright-community/playwright-go/cmd/playwright install --with-deps chromium
+
+      - name: Run Mirror Engine 🚀
+        run: |
+          if [ -n "${{ github.event.inputs.target_url }}" ]; then
+            echo "Mirroring single URL: ${{ github.event.inputs.target_url }}"
+            go run main.go --url "${{ github.event.inputs.target_url }}" --output ./Mirror
+          else
+            echo "Mirroring sites from sites.txt"
+            go run main.go --sites sites.txt --output ./Mirror
+          fi
+
+      - name: Create Index Page 📋
+        run: |
+          # Create a landing page listing all mirrored sites
+          cat > ./Mirror/index.html << 'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>Mirrored Sites</title>
+              <style>
+                  * { margin: 0; padding: 0; box-sizing: border-box; }
+                  body {
+                      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+                      min-height: 100vh;
+                      color: #fff;
+                      padding: 2rem;
+                  }
+                  .container {
+                      max-width: 800px;
+                      margin: 0 auto;
+                  }
+                  h1 {
+                      text-align: center;
+                      margin-bottom: 2rem;
+                      font-size: 2.5rem;
+                      background: linear-gradient(120deg, #00d4ff, #7b2ff7);
+                      -webkit-background-clip: text;
+                      -webkit-text-fill-color: transparent;
+                      background-clip: text;
+                  }
+                  .sites-grid {
+                      display: grid;
+                      gap: 1rem;
+                  }
+                  .site-card {
+                      background: rgba(255, 255, 255, 0.05);
+                      backdrop-filter: blur(10px);
+                      border: 1px solid rgba(255, 255, 255, 0.1);
+                      border-radius: 12px;
+                      padding: 1.5rem;
+                      transition: all 0.3s ease;
+                      text-decoration: none;
+                      color: #fff;
+                      display: block;
+                  }
+                  .site-card:hover {
+                      background: rgba(255, 255, 255, 0.1);
+                      transform: translateY(-2px);
+                      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+                  }
+                  .site-card h2 {
+                      font-size: 1.2rem;
+                      margin-bottom: 0.5rem;
+                  }
+                  .site-card p {
+                      color: rgba(255, 255, 255, 0.6);
+                      font-size: 0.9rem;
+                  }
+                  .timestamp {
+                      text-align: center;
+                      margin-top: 2rem;
+                      color: rgba(255, 255, 255, 0.4);
+                      font-size: 0.8rem;
+                  }
+                  .empty-state {
+                      text-align: center;
+                      padding: 3rem;
+                      color: rgba(255, 255, 255, 0.6);
+                  }
+              </style>
+          </head>
+          <body>
+              <div class="container">
+                  <h1>📦 Mirrored Sites</h1>
+                  <div class="sites-grid" id="sites"></div>
+                  <p class="timestamp">Last updated: TIMESTAMP</p>
+              </div>
+              <script>
+                  const sitesDiv = document.getElementById('sites');
+                  const sites = SITES_JSON;
+                  
+                  if (sites.length === 0) {
+                      sitesDiv.innerHTML = '<div class="empty-state"><p>No sites mirrored yet.</p><p>Add URLs to sites.txt to get started!</p></div>';
+                  } else {
+                      sites.forEach(site => {
+                          const card = document.createElement('a');
+                          card.className = 'site-card';
+                          card.href = site.path;
+                          card.innerHTML = `
+                              <h2>🌐 ${site.name}</h2>
+                              <p>${site.url || 'Mirrored site'}</p>
+                          `;
+                          sitesDiv.appendChild(card);
+                      });
+                  }
+              </script>
+          </body>
+          </html>
+          EOF
+          
+          # Generate sites JSON
+          SITES_JSON="["
+          FIRST=true
+          for dir in ./Mirror/*/; do
+            if [ -d "$dir" ]; then
+              dirname=$(basename "$dir")
+              if [ "$FIRST" = true ]; then
+                FIRST=false
+              else
+                SITES_JSON+=","
+              fi
+              SITES_JSON+="{\"name\":\"$dirname\",\"path\":\"$dirname/index.html\"}"
+            fi
+          done
+          SITES_JSON+="]"
+          
+          # Replace placeholders
+          sed -i "s|SITES_JSON|$SITES_JSON|g" ./Mirror/index.html
+          sed -i "s|TIMESTAMP|$(date -u '+%Y-%m-%d %H:%M:%S UTC')|g" ./Mirror/index.html
+
+      - name: Setup GitHub Pages 📄
+        uses: actions/configure-pages@v4
+
+      - name: Upload to GitHub Pages 📤
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./Mirror
+
+      - name: Deploy to GitHub Pages 🌐
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Summary 📊
+        run: |
+          echo "## 🎉 Mirror Complete!" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Deployment URL:** ${{ steps.deployment.outputs.page_url }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Mirrored Sites:" >> $GITHUB_STEP_SUMMARY
+          for dir in ./Mirror/*/; do
+            if [ -d "$dir" ]; then
+              dirname=$(basename "$dir")
+              echo "- [$dirname](${{ steps.deployment.outputs.page_url }}$dirname/)" >> $GITHUB_STEP_SUMMARY
+            fi
+          done
+
+  # Job that runs when no sites are configured
+  no-sites:
+    needs: check
+    if: needs.check.outputs.has_sites == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: No Sites Configured ⚠️
+        run: |
+          echo "## ⚠️ No Sites to Mirror" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Your \`sites.txt\` file doesn't contain any URLs." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### How to add sites:" >> $GITHUB_STEP_SUMMARY
+          echo "1. **Option A:** Run the \"🚀 Initial Setup\" workflow" >> $GITHUB_STEP_SUMMARY
+          echo "2. **Option B:** Edit \`sites.txt\` and add URLs (one per line)" >> $GITHUB_STEP_SUMMARY
+          echo "3. **Option C:** Run this workflow manually with a URL" >> $GITHUB_STEP_SUMMARY

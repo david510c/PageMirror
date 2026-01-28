@@ -1,0 +1,118 @@
+name: 🚀 Initial Setup
+
+on:
+  workflow_dispatch:
+    inputs:
+      sites:
+        description: 'URLs to mirror (comma-separated)'
+        required: true
+        placeholder: 'https://example.com, https://another-site.com'
+      enable_pages:
+        description: 'Automatically enable GitHub Pages?'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository 🛎️
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Parse and Write Sites 📝
+        run: |
+          echo "# PageMirror Sites Configuration" > sites.txt
+          echo "# Add URLs below (one per line)" >> sites.txt
+          echo "# Generated on $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> sites.txt
+          echo "" >> sites.txt
+          
+          # Parse comma-separated input and write each URL
+          IFS=',' read -ra URLS <<< "${{ github.event.inputs.sites }}"
+          for url in "${URLS[@]}"; do
+            # Trim whitespace
+            url=$(echo "$url" | xargs)
+            if [ -n "$url" ]; then
+              echo "$url" >> sites.txt
+              echo "Added: $url"
+            fi
+          done
+          
+          echo ""
+          echo "📄 Final sites.txt:"
+          cat sites.txt
+
+      - name: Commit Changes 💾
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add sites.txt
+          # Use [skip ci] to prevent triggering mirror.yml from push
+          # We will trigger it manually in the next step
+          git commit -m "🎉 Initial setup: Configure mirror sites [skip ci]" || echo "No changes to commit"
+          git push
+
+      - name: Enable GitHub Pages 📄
+        if: ${{ github.event.inputs.enable_pages == 'true' }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            try {
+              // Enable GitHub Pages with Actions as source
+              await github.rest.repos.createPagesSite({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                build_type: 'workflow'
+              });
+              core.info('✅ GitHub Pages enabled with GitHub Actions source');
+            } catch (error) {
+              if (error.status === 409) {
+                core.info('ℹ️ GitHub Pages is already enabled');
+              } else {
+                core.warning(`⚠️ Could not enable Pages automatically: ${error.message}`);
+                core.warning('Please enable Pages manually: Settings → Pages → Source: GitHub Actions');
+              }
+            }
+
+      - name: Trigger Mirror Workflow 🚀
+        uses: actions/github-script@v7
+        with:
+          script: |
+            // Small delay to ensure commit is processed
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'mirror.yml',
+              ref: 'main'  // Use main branch explicitly
+            });
+            core.info('🚀 Mirror workflow triggered!');
+
+      - name: Setup Complete ✅
+        run: |
+          echo "## 🎉 Setup Complete!" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Your PageMirror is now configured!" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Sites to Mirror:" >> $GITHUB_STEP_SUMMARY
+          while IFS= read -r line; do
+            if [[ ! "$line" =~ ^# ]] && [[ -n "$line" ]]; then
+              echo "- $line" >> $GITHUB_STEP_SUMMARY
+            fi
+          done < sites.txt
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Next Steps:" >> $GITHUB_STEP_SUMMARY
+          echo "1. ✅ The mirror workflow has been triggered" >> $GITHUB_STEP_SUMMARY
+          echo "2. ⏳ Wait for deployment to complete (~2-5 minutes)" >> $GITHUB_STEP_SUMMARY
+          echo "3. 🌐 Visit your Pages URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Future Updates:" >> $GITHUB_STEP_SUMMARY
+          echo "To add more sites, simply edit \`sites.txt\` and commit!" >> $GITHUB_STEP_SUMMARY

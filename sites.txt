@@ -1,0 +1,13 @@
+# PageMirror Sites Configuration
+# ================================
+# Add URLs to mirror below (one per line)
+# Lines starting with # are comments
+#
+# After using the template:
+# 1. Run the "🚀 Initial Setup" workflow in Actions tab
+# 2. Or edit this file directly and commit
+#
+# Example:
+# https://example.com
+# https://landing-page.io
+
